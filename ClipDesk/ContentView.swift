@@ -6,48 +6,76 @@ struct ContentView: View {
     @ObservedObject var store: ClipboardStore
     @State private var search = ""
     @State private var selectedCategory = "All"
+    @State private var showSettings = false
 
-    private var categories: [String] {
-        ["All", "Text", "Link", "Code", "Image"]
-    }
+    private let categories = [
+        "All", "Text", "Link", "Code", "Image"
+    ]
 
-    var filteredHistory: [ClipboardItem] {
-        store.history
-            .filter { item in
-                selectedCategory == "All" ||
-                item.kind.rawValue == selectedCategory
-            }
-            .filter { item in
-                search.isEmpty ||
+    private var filteredHistory: [ClipboardItem] {
+        store.history.filter { item in
+
+            (selectedCategory == "All" ||
+             item.kind.rawValue == selectedCategory)
+
+            && (search.isEmpty ||
                 (item.text ?? "")
-                    .localizedCaseInsensitiveContains(search)
-            }
-            .sorted {
-                if $0.isPinned != $1.isPinned {
-                    return $0.isPinned
-                }
+                    .localizedCaseInsensitiveContains(search))
 
-                return $0.timestamp > $1.timestamp
+        }.sorted {
+            if $0.isPinned != $1.isPinned {
+                return $0.isPinned
             }
+
+            return $0.timestamp > $1.timestamp
+        }
     }
 
     var body: some View {
+        Group {
+            if showSettings {
+                settingsPage
+            } else {
+                historyPage
+            }
+        }
+        .padding(14)
+        .frame(width: 400, height: 520)
+    }
+
+    // MARK: - Main interface
+
+    private var historyPage: some View {
         VStack(alignment: .leading, spacing: 12) {
 
-            HStack {
-                Image(systemName: "clipboard")
-                Text("ClipDesk")
-                    .font(.title2)
-                    .bold()
-
-                Spacer()
-
-                Text("\(store.history.count) items")
-                    .font(.caption)
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
-            }
 
-            TextField("Search clipboard...", text: $search)
+                TextField("Search clipboard", text: $search)
+                    .textFieldStyle(.plain)
+
+                if !search.isEmpty {
+                    Button { search = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Button {
+                    showSettings = true
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 17))
+                }
+                .buttonStyle(.borderless)
+                .help("Settings")
+            }
+            .padding(10)
+            .background(
+                Color.primary.opacity(0.05),
+                in: RoundedRectangle(cornerRadius: 9)
+            )
 
             Picker("Category", selection: $selectedCategory) {
                 ForEach(categories, id: \.self) {
@@ -55,90 +83,198 @@ struct ContentView: View {
                 }
             }
             .pickerStyle(.segmented)
+            .labelsHidden()
 
             if filteredHistory.isEmpty {
+
                 Spacer()
 
-                HStack {
-                    Spacer()
-                    Text("No clipboard items")
-                        .foregroundStyle(.secondary)
-                    Spacer()
+                VStack(spacing: 8) {
+                    Image(systemName: "clipboard")
+                        .font(.system(size: 30))
+                        .foregroundStyle(.tertiary)
+
+                    Text(
+                        search.isEmpty
+                            ? "No clipboard items"
+                            : "No matching items"
+                    )
+                    .foregroundStyle(.secondary)
                 }
+                .frame(maxWidth: .infinity)
 
                 Spacer()
+
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 8) {
-                        ForEach(filteredHistory) { item in
-                            clipboardRow(item)
+                    LazyVStack(spacing: 6) {
+                        ForEach(filteredHistory) {
+                            clipboardRow($0)
                         }
                     }
                 }
             }
 
-            Divider()
-
-            Toggle("Pause tracking", isOn: $store.isPaused)
-
-            Toggle(
-                "Save history on this Mac",
-                isOn: Binding(
-                    get: { store.persistHistory },
-                    set: { store.setPersistence($0) }
-                )
-            )
-
-            Picker(
-                "History limit",
-                selection: Binding(
-                    get: { store.historyLimit },
-                    set: { store.setHistoryLimit($0) }
-                )
-            ) {
-                Text("25 items").tag(25)
-                Text("50 items").tag(50)
-                Text("100 items").tag(100)
-            }
-
-            if !store.statusMessage.isEmpty {
-                Text(store.statusMessage)
+            if store.isPaused {
+                Label("Tracking paused", systemImage: "pause.circle")
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(.secondary)
             }
+        }
+    }
+
+    // MARK: - Settings
+
+    private var settingsPage: some View {
+        VStack(alignment: .leading, spacing: 16) {
 
             HStack {
-                Button("Clear Unpinned") {
-                    store.clearHistory()
+                Button {
+                    showSettings = false
+                } label: {
+                    Image(systemName: "chevron.left")
                 }
+                .buttonStyle(.borderless)
+
+                Text("Settings")
+                    .font(.title2.bold())
 
                 Spacer()
+            }
 
-                Button("Quit") {
-                    NSApplication.shared.terminate(nil)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+
+                    settingsGroup("General") {
+
+                        Toggle(
+                            "Pause tracking",
+                            isOn: $store.isPaused
+                        )
+
+                        Toggle(
+                            "Paste on selection",
+                            isOn: $store.autoPasteEnabled
+                        )
+
+                        if store.autoPasteEnabled {
+                            Button("Manage paste permissions") {
+                                store.requestAccessibility()
+                            }
+                        }
+                    }
+
+                    settingsGroup("History & Privacy") {
+
+                        Toggle(
+                            "Save history on this Mac",
+                            isOn: Binding(
+                                get: { store.persistHistory },
+                                set: { store.setPersistence($0) }
+                            )
+                        )
+
+                        Text("History limit")
+                            .font(.subheadline)
+
+                        Picker(
+                            "History limit",
+                            selection: Binding(
+                                get: { store.historyLimit },
+                                set: { store.setHistoryLimit($0) }
+                            )
+                        ) {
+                            Text("25").tag(25)
+                            Text("50").tag(50)
+                            Text("100").tag(100)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+
+                        Text("Expire history")
+                            .font(.subheadline)
+
+                        Picker(
+                            "Expire history",
+                            selection: Binding(
+                                get: { store.expirationDays },
+                                set: { store.setExpirationDays($0) }
+                            )
+                        ) {
+                            Text("Never").tag(0)
+                            Text("24h").tag(1)
+                            Text("7d").tag(7)
+                            Text("30d").tag(30)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+
+                        Text("Pinned items are exempt.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        Button("Clear Unpinned History") {
+                            store.clearHistory()
+                        }
+                    }
+
+                    settingsGroup("Diagnostics") {
+
+                        Text("Last paste attempt")
+                            .font(.subheadline.bold())
+
+                        Text(store.pasteStatus)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+
+                        if !store.statusMessage.isEmpty {
+                            Text(store.statusMessage)
+                                .font(.caption)
+                        }
+                    }
+
+                    Button("Quit ClipDesk") {
+                        NSApplication.shared.terminate(nil)
+                    }
                 }
             }
         }
-        .padding()
-        .frame(width: 420, height: 550)
     }
+
+    private func settingsGroup<Content: View>(
+        _ title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.headline)
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(
+            Color.primary.opacity(0.045),
+            in: RoundedRectangle(cornerRadius: 10)
+        )
+    }
+
+    // MARK: - Clipboard row
 
     private func clipboardRow(
         _ item: ClipboardItem
     ) -> some View {
-
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 8) {
 
             Button {
                 store.copyItem(item)
             } label: {
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .top, spacing: 9) {
 
                     Image(systemName: item.kind.icon)
                         .foregroundStyle(.secondary)
                         .frame(width: 20)
 
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 6) {
 
                         if let data = item.imageData,
                            let image = NSImage(data: data) {
@@ -154,16 +290,18 @@ struct ContentView: View {
                                 .multilineTextAlignment(.leading)
                         }
 
-                        HStack {
+                        HStack(spacing: 6) {
                             Text(item.kind.rawValue)
+                            Text("·")
                             Text(item.timestamp, style: .relative)
                         }
-                        .font(.caption)
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
                     }
 
                     Spacer(minLength: 0)
                 }
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
@@ -176,7 +314,10 @@ struct ContentView: View {
                 )
             }
             .buttonStyle(.borderless)
-            .help("Pin or unpin")
+            .foregroundStyle(
+                item.isPinned ? Color.accentColor : Color.secondary
+            )
+            .help(item.isPinned ? "Unpin" : "Pin")
 
             Button {
                 store.deleteItem(item)
@@ -189,8 +330,8 @@ struct ContentView: View {
         }
         .padding(10)
         .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(Color.primary.opacity(0.05))
+            Color.primary.opacity(0.045),
+            in: RoundedRectangle(cornerRadius: 8)
         )
     }
 }
